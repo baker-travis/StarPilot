@@ -22,6 +22,31 @@ def automatic_trax_candidate(candidate, fingerprint, candidates, vin):
   return CAR.CHEVROLET_TRAX
 
 
+# GM VIN standards for MY2019 (USG 4698) and MY2020 (USG 4817), filed with NHTSA:
+# 1GNS = Chevrolet MPV, position 5 C/K = 4x2/4x4, position 6 G/H/J/K = Suburban 1500
+# LS/LT/Premier/FL (the Tahoe uses A-F), position 10 K/L = 2019/2020.
+SUBURBAN_CAMERA_PT_SOURCES = {0xBE: 6, 0xF1: 6, 0xC9: 8, 0x184: 8, 0x1C4: 8, 0x1E1: 7, 0x34A: 5, 0x3D1: 8}
+
+
+def automatic_suburban_camera_candidate(candidate, fingerprint, candidates, vin):
+  # The K2 Suburban/Yukon camera layout collides with the Yukon and the union of
+  # the recorded no-ACC Suburban fingerprints, so CAN alone never resolves it.
+  compatible = set(candidates.get(CanBus.POWERTRAIN, ()))
+  if (candidate is not None or CAR.GMC_YUKON not in compatible or
+      not compatible <= {CAR.GMC_YUKON, CAR.CHEVROLET_SUBURBAN_CC}):
+    return candidate
+  if (not isinstance(vin, str) or not is_valid_vin(vin) or not vin.startswith('1GNS') or
+      vin[4] not in 'CK' or vin[5] not in 'GHJK' or vin[9] not in 'KL'):
+    return candidate
+  pt = fingerprint.get(CanBus.POWERTRAIN, {})
+  camera = fingerprint.get(CanBus.CAMERA, {})
+  # Stock camera present (AEB and LKAS frames), and no camera ACC status: the alternate ACC layout.
+  if (any(pt.get(address) != size for address, size in SUBURBAN_CAMERA_PT_SOURCES.items()) or
+      camera.get(0x320) != 6 or camera.get(0x180) != 4 or 0x370 in camera or 0x370 in pt):
+    return candidate
+  return CAR.CHEVROLET_SUBURBAN_CAMERA
+
+
 def automatic_volt_candidate(candidate, fingerprint, candidates):
   # Never replace an identified vehicle, firmware result, or explicit choice.
   # Only the known gateway/CC CAN collision can enter this refinement.

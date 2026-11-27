@@ -23,7 +23,7 @@ from opendbc.car.gm.values import (DBC, AccState, CruiseButtons, STEER_THRESHOLD
                                    is_malibu_cc_f1_profile, VOLT_BSM_CAR, CAR,
                                    is_volt_gateway_profile, is_volt_gateway_alternate_brake, is_bolt_cc_profile, BOLT_CC_WORDS,
                                    is_bolt_pedal_profile, is_bolt_pedal_removed_profile, is_bolt_present_no_acc_pedal_profile, is_volt_camera_removed,
-                                   is_ordinary_camera_profile, is_ordinary_camera_removed)
+                                   is_ordinary_camera_profile, is_ordinary_camera_removed, is_alt_acc_camera_stock)
 
 ButtonType = structs.CarState.ButtonEvent.Type
 TransmissionType = structs.CarParams.TransmissionType
@@ -266,7 +266,9 @@ class CarState(CarStateBase):
           self.volt_removed_observed_ns = stamp
         self.volt_removed_counter, self.volt_removed_button_ns = counter, stamp
     if requires_camera_state_sources(self.CP) and not pedal_stock_no_acc and not is_ordinary_camera_removed(self.CP):
-      self.camera_stock_status_ts_nanos = cam_cp.ts_nanos["ASCMActiveCruiseControlStatus"]["ACCCruiseState"]
+      # The alternate ACC layout reports stock ACC state on PT instead of the camera.
+      self.camera_stock_status_ts_nanos = (pt_cp.ts_nanos["AcceleratorPedal2"]["CruiseState"] if is_alt_acc_camera_stock(self.CP) else
+                                           cam_cp.ts_nanos["ASCMActiveCruiseControlStatus"]["ACCCruiseState"])
       self.camera_stock_sources_valid = pt_cp.can_valid and cam_cp.can_valid
     if is_volt_cc_profile(self.CP) or is_ordinary_cc_profile(self.CP):
       button = pt_cp.vl["ASCMSteeringButton"]
@@ -602,7 +604,8 @@ class CarState(CarStateBase):
         and not is_conventional_cc_pedal_profile(self.CP) and not is_ordinary_camera_removed(self.CP)
         and not (self.camera_pedal_profile is not None and self.camera_pedal_profile.removed)):
       if (self.CP.carFingerprint not in ALT_ACCS or self.camera_pedal_profile is not None or is_ordinary_camera_profile(self.CP) or
-          is_ordinary_camera_profile(self.CP, longitudinal=True)) and not self.bolt_cc_profile and self.CP.carFingerprint not in NO_ACC_BOLT_CAR:
+          is_ordinary_camera_profile(self.CP, longitudinal=True)) and not self.bolt_cc_profile and self.CP.carFingerprint not in NO_ACC_BOLT_CAR \
+          and not is_alt_acc_camera_stock(self.CP):
         ret.cruiseState.speed = cam_cp.vl["ASCMActiveCruiseControlStatus"]["ACCSpeedSetpoint"] * CV.KPH_TO_MS
         # This FCW signal only works for SDGM cars. CAM cars send FCW on GMLAN but this bit is always 0 for them
         ret.stockFcw = cam_cp.vl["ASCMActiveCruiseControlStatus"]["FCWAlert"] != 0
@@ -610,7 +613,7 @@ class CarState(CarStateBase):
         ret.cruiseState.speed = pt_cp.vl["ECMCruiseControl"]["CruiseSetSpeed"] * CV.KPH_TO_MS
       if (self.CP.pcmCruise and self.CP.carFingerprint not in NO_ACC_BOLT_CAR and self.CP.carFingerprint not in ASCM_INTERCEPT_CAR and
           (self.CP.carFingerprint not in ALT_ACCS or self.camera_pedal_profile is not None or is_ordinary_camera_profile(self.CP) or
-               self.CP.carFingerprint == CAR.CHEVROLET_SUBURBAN_CAMERA)):
+               self.CP.carFingerprint == CAR.CHEVROLET_SUBURBAN_CAMERA) and not is_alt_acc_camera_stock(self.CP)):
         # The alternate set-speed source still uses camera ACC state.
         ret.cruiseState.nonAdaptive = cam_cp.vl["ASCMActiveCruiseControlStatus"]["ACCCruiseState"] not in (2, 3)
 
@@ -630,7 +633,7 @@ class CarState(CarStateBase):
     if (self.CP.carFingerprint in (ORDINARY_ASCM_CAR | ORDINARY_SDGM_CAR) or
         is_ordinary_camera_profile(self.CP) or is_ordinary_camera_profile(self.CP, longitudinal=True) or
         self.CP.carFingerprint in (CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_VOLT_2019)) and not volt_camera_removed and \
-        not is_ordinary_camera_removed(self.CP):
+        not is_ordinary_camera_removed(self.CP) and not is_alt_acc_camera_stock(self.CP):
       self.stock_fcw_alert = int(cam_cp.vl["ASCMActiveCruiseControlStatus"]["FCWAlert"]) & 0x3
       ret.stockFcw = self.stock_fcw_alert != 0
 
@@ -912,7 +915,9 @@ class CarState(CarStateBase):
     elif CP.carFingerprint in ORDINARY_SDGM_CAR:
       cam_messages = [("ASCMLKASteeringCmd", 10), ("ASCMActiveCruiseControlStatus", 25)]
     elif requires_camera_state_sources(CP):
-      cam_messages = [("ASCMLKASteeringCmd", 10), ("ASCMActiveCruiseControlStatus", 25)]
+      cam_messages = [("ASCMLKASteeringCmd", 10)]
+      if not is_alt_acc_camera_stock(CP):
+        cam_messages.append(("ASCMActiveCruiseControlStatus", 25))
       if CP.carFingerprint != CAR.CHEVROLET_VOLT_2019:
         cam_messages.append(("AEBCmd", 10))
 

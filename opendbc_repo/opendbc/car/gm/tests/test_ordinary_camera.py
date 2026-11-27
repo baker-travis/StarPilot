@@ -3,7 +3,7 @@ import unittest
 from opendbc.can import CANPacker
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.gm.interface import CarInterface
-from opendbc.car.gm.values import DBC, ORDINARY_CAMERA_CAR, ORDINARY_CAMERA_ALPHA_CAR, is_ordinary_camera_profile
+from opendbc.car.gm.values import ALT_ACCS, DBC, ORDINARY_CAMERA_CAR, ORDINARY_CAMERA_ALPHA_CAR, is_ordinary_camera_profile
 
 
 def params(identity, *, alpha=False, release=False, camera=True, be=True):
@@ -115,7 +115,8 @@ class TestOrdinaryCamera(unittest.TestCase):
       self.assertTrue(out.cruiseState.enabled)
       self.assertFalse(out.cruiseState.nonAdaptive)
       self.assertAlmostEqual(out.cruiseState.speed, 80 / 3.6, places=5)
-      self.assertEqual(ci.CS.stock_fcw_alert, 2)
+      # The alternate ACC layout has no camera ACC status; set speed comes from PT ECMCruiseControl.
+      self.assertEqual(ci.CS.stock_fcw_alert, 0 if identity in ALT_ACCS else 2)
 
   def test_packed_commands_gas_lateral_and_stock_cancel_route(self):
     for identity in ORDINARY_CAMERA_CAR:

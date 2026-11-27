@@ -1226,6 +1226,16 @@ def is_ordinary_camera_profile(cp, *, longitudinal=False):
     return False
 
 
+def is_alt_acc_camera_stock(cp):
+  """Stock-ACC Yukon/Suburban camera profile. Their camera never sends 0x370;
+  ACC state is on PT AcceleratorPedal2 (0x1C4) and ECMCruiseControl (0x3D1)."""
+  try:
+    return (cp.carFingerprint in ALT_ACCS and is_ordinary_camera_profile(cp, longitudinal=False) and
+            not cp.flags & GMFlags.NO_CAMERA)
+  except (AttributeError, TypeError, ValueError):
+    return False
+
+
 def is_ordinary_camera_removed(cp):
   try:
     return is_ordinary_camera_profile(cp, longitudinal=cp.openpilotLongitudinalControl) and bool(cp.flags & GMFlags.NO_CAMERA)
