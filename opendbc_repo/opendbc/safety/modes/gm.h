@@ -51,6 +51,8 @@ static uint8_t gm_pedal_brake_counter_last = 0U;
 static bool gm_pedal_brake_producer_seen = false;
 static uint32_t gm_pedal_brake_producer_us = 0U;
 static bool gm_bolt_2017 = false;
+// 2019-20 Suburban camera stock (0xC174): the 0xC171 profile with the Bolt 2017 steering limits.
+static bool gm_suburban_camera_torque = false;
 static bool gm_paddle_sched = false;
 static bool gm_bolt_gen2 = false;
 static bool gm_ascm_intercept = false;
@@ -651,7 +653,8 @@ static bool gm_vehicle_tx_hook(const CANPacket_t *msg) {
     }
 
     if ((gm_volt_cc_long && ((desired_torque != 0) || steer_req)) || (gm_ordinary_cc_long && (desired_torque != 0))) { tx &= gm_volt_cc_sources_current() && gm_volt_cc_main && (gm_volt_cc_active || gm_aol_lateral_allowed()) && gm_volt_cc_forward_gear; }
-    if (steer_torque_cmd_checks(desired_torque, steer_req, gm_bolt_2017 ? GM_BOLT_2017_STEERING_LIMITS : GM_STEERING_LIMITS)) {
+    const bool high_torque = gm_bolt_2017 || gm_suburban_camera_torque;
+    if (steer_torque_cmd_checks(desired_torque, steer_req, high_torque ? GM_BOLT_2017_STEERING_LIMITS : GM_STEERING_LIMITS)) {
       tx = false;
     }
   }
@@ -1040,7 +1043,8 @@ static safety_config gm_init(uint16_t safety_param) {
 #ifdef ALLOW_DEBUG
   if (gm_ordinary_camera_removed_long) { param |= GM_PARAM_HW_CAM_LONG; }
 #endif
-  const bool gm_ordinary_camera_stock = camera_param == 0xC171U;
+  gm_suburban_camera_torque = camera_param == 0xC174U;
+  const bool gm_ordinary_camera_stock = (camera_param == 0xC171U) || gm_suburban_camera_torque;
   if (gm_ordinary_camera_stock) { param = GM_PARAM_HW_CAM; }
 #ifdef ALLOW_DEBUG
   const bool gm_ordinary_camera_long = camera_param == 0xC170U;

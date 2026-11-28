@@ -18,7 +18,8 @@ from opendbc.car import Bus, car_helpers, gen_empty_fingerprint, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.gm.discovery import automatic_suburban_camera_candidate
 from opendbc.car.gm.interface import CarInterface
-from opendbc.car.gm.values import CAR, DBC, is_alt_acc_camera_stock, is_ordinary_camera_profile
+from opendbc.car.gm.values import (CAR, DBC, CarControllerParams, is_alt_acc_camera_stock, is_ordinary_camera_profile,
+                                   is_suburban_camera_torque)
 
 RECORDED = json.loads((Path(__file__).parent / 'testdata/suburban_2020_camera_fingerprint.json').read_text())
 VIN = RECORDED['vin_descriptor'] + '0' + RECORDED['year_code'] + 'R000001'
@@ -107,7 +108,35 @@ class TestSuburbanCameraStockAcc(unittest.TestCase):
     self.assertTrue(self.cp.pcmCruise)
     self.assertFalse(self.cp.openpilotLongitudinalControl)
     self.assertEqual(self.cp.safetyConfigs[0].safetyModel, structs.CarParams.SafetyModel.gm)
-    self.assertEqual(self.cp.safetyConfigs[0].safetyParam, 0xC171)
+    self.assertEqual(self.cp.safetyConfigs[0].safetyParam, 0xC174)
+    self.assertTrue(is_suburban_camera_torque(self.cp))
+
+  def test_high_torque_limits_and_unchanged_unsaturated_tune(self):
+    params = CarControllerParams(self.cp)
+    self.assertEqual((params.STEER_MAX, params.STEER_DELTA_UP, params.STEER_DELTA_DOWN,
+                      params.STEER_DRIVER_ALLOWANCE, params.STEER_DRIVER_MULTIPLIER), (375, 15, 34, 78, 6))
+    # Normalized torque scales with STEER_MAX, so the factor scales with it: same Nm per m/s^2.
+    self.assertAlmostEqual(self.cp.lateralTuning.torque.latAccelFactor, 1.2 * 375 / 300, places=5)
+    self.assertAlmostEqual(self.cp.lateralTuning.torque.friction, 0.26, places=5)
+    yukon = CarInterface.get_params(CAR.GMC_YUKON, layout(), [], False, False, False)
+    self.assertEqual(yukon.safetyConfigs[0].safetyParam, 0xC171)
+    self.assertEqual(CarControllerParams(yukon).STEER_MAX, 300)
+    self.assertAlmostEqual(yukon.lateralTuning.torque.latAccelFactor, 1.2, places=5)
+
+  def test_controller_reaches_but_never_exceeds_the_raised_limit(self):
+    ci = CarInterface(self.cp)
+    cc = structs.CarControl(enabled=True, latActive=True)
+    cc.actuators.torque = 1.0
+    seen = []
+    for tick in range(120):
+      now = 1_000_000_000 + tick * 10_000_000
+      ci.update([(now, frames(self.packer, cruise_state=1, counter=tick % 4))])
+      ci.CC.frame = tick
+      ci.apply(cc.as_reader(), now)
+      seen.append(ci.CC.apply_torque_last)
+    self.assertEqual(max(seen), 375)
+    steps = [b - a for a, b in zip(seen, seen[1:]) if b != a]
+    self.assertLessEqual(max(steps), 15)
     self.assertTrue(is_ordinary_camera_profile(self.cp))
     self.assertTrue(is_alt_acc_camera_stock(self.cp))
 

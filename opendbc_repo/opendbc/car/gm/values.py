@@ -44,6 +44,13 @@ class CarControllerParams:
       self.STEER_DELTA_DOWN = 34
       self.STEER_DRIVER_ALLOWANCE = 78
       self.STEER_DRIVER_MULTIPLIER = 6
+    if is_suburban_camera_torque(CP):
+      # Panda word 0xC174 permits the Bolt 2017 limits (450); stay below them while validating.
+      self.STEER_MAX = SUBURBAN_CAMERA_STEER_MAX
+      self.STEER_DELTA_UP = 15
+      self.STEER_DELTA_DOWN = 34
+      self.STEER_DRIVER_ALLOWANCE = 78
+      self.STEER_DRIVER_MULTIPLIER = 6
     # Gas/brake lookups
     self.MAX_BRAKE = 400  # ~ -4.0 m/s^2 with regen
 
@@ -1210,6 +1217,30 @@ def camera_acc_pedal_profile(cp):
     pass
   return None
 
+# 2019-20 Suburban on the camera harness: the stock 0xC171 owner with the Bolt 2017
+# panda steering limits. Its stock 300-unit (3 Nm) limit saturated in recorded curves.
+SUBURBAN_CAMERA_TORQUE_WORD = 0xC174
+SUBURBAN_CAMERA_STEER_MAX = 375
+GM_DEFAULT_STEER_MAX = 300
+
+
+def ordinary_camera_word(car_fingerprint, *, longitudinal, removed):
+  if removed:
+    return 0xC173 if longitudinal else 0xC172
+  if longitudinal:
+    return 0xC170
+  return SUBURBAN_CAMERA_TORQUE_WORD if car_fingerprint == CAR.CHEVROLET_SUBURBAN_CAMERA else 0xC171
+
+
+def is_suburban_camera_torque(cp):
+  try:
+    return (cp.carFingerprint == CAR.CHEVROLET_SUBURBAN_CAMERA and len(cp.safetyConfigs) == 1 and
+            cp.safetyConfigs[0].safetyModel == CarParams.SafetyModel.gm and
+            int(cp.safetyConfigs[0].safetyParam) == SUBURBAN_CAMERA_TORQUE_WORD)
+  except (AttributeError, IndexError, TypeError, ValueError):
+    return False
+
+
 def is_ordinary_camera_profile(cp, *, longitudinal=False):
   try:
     return (cp.brand == 'gm' and cp.carFingerprint in ORDINARY_CAMERA_CAR and
@@ -1220,8 +1251,8 @@ def is_ordinary_camera_profile(cp, *, longitudinal=False):
             bool(cp.openpilotLongitudinalControl) is longitudinal and bool(cp.pcmCruise) is not longitudinal and
             len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == CarParams.SafetyModel.gm and
             (not longitudinal or cp.carFingerprint in ORDINARY_CAMERA_ALPHA_CAR and cp.alphaLongitudinalAvailable) and
-            int(cp.safetyConfigs[0].safetyParam) == ((0xC173 if longitudinal else 0xC172) if cp.flags & GMFlags.NO_CAMERA else
-                                                      (0xC170 if longitudinal else 0xC171)))
+            int(cp.safetyConfigs[0].safetyParam) == ordinary_camera_word(cp.carFingerprint, longitudinal=longitudinal,
+                                                                         removed=bool(cp.flags & GMFlags.NO_CAMERA)))
   except (AttributeError, IndexError, TypeError, ValueError):
     return False
 

@@ -3,7 +3,8 @@ import unittest
 from opendbc.can import CANPacker
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.gm.interface import CarInterface
-from opendbc.car.gm.values import ALT_ACCS, DBC, ORDINARY_CAMERA_CAR, ORDINARY_CAMERA_ALPHA_CAR, is_ordinary_camera_profile
+from opendbc.car.gm.values import (ALT_ACCS, DBC, ORDINARY_CAMERA_CAR, ORDINARY_CAMERA_ALPHA_CAR, is_ordinary_camera_profile,
+                                   ordinary_camera_word)
 
 
 def params(identity, *, alpha=False, release=False, camera=True, be=True):
@@ -90,7 +91,7 @@ class TestOrdinaryCamera(unittest.TestCase):
           long = alpha and not release and identity in ORDINARY_CAMERA_ALPHA_CAR
           self.assertEqual(cp.openpilotLongitudinalControl, long)
           self.assertEqual(cp.pcmCruise, not long)
-          self.assertEqual(cp.safetyConfigs[0].safetyParam, 0xC170 if long else 0xC171)
+          self.assertEqual(cp.safetyConfigs[0].safetyParam, ordinary_camera_word(identity, longitudinal=long, removed=False))
           self.assertFalse(cp.dashcamOnly)
           self.assertTrue(is_ordinary_camera_profile(cp, longitudinal=long))
           self.assertEqual(policy_for(cp) is not None, long)
@@ -221,7 +222,7 @@ class TestOrdinaryCamera(unittest.TestCase):
         long = identity in ORDINARY_CAMERA_ALPHA_CAR
         self.assertEqual(card.CP.openpilotLongitudinalControl, long)
         self.assertEqual(card.CP.pcmCruise, not long)
-        self.assertEqual(card.CP.safetyConfigs[0].safetyParam, 0xC170 if long else 0xC171)
+        self.assertEqual(card.CP.safetyConfigs[0].safetyParam, ordinary_camera_word(identity, longitudinal=long, removed=False))
         self.assertTrue(is_ordinary_camera_profile(card.CP, longitudinal=long))
 
   def test_declared_f1_source_recipe_matches_selected_analog_owner(self):

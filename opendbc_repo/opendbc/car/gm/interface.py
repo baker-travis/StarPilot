@@ -17,6 +17,7 @@ from opendbc.car.gm.values import (volt_cc_pedal_profile, CAR, CarControllerPara
                                    ORDINARY_CC_CAR, ORDINARY_CC_WORD, SILVERADO_CC_PEDAL_WORDS,
                                    is_silverado_cc_pedal_profile, is_conventional_cc_pedal_profile,
                                    CAMERA_STOCK_CAR, ORDINARY_CAMERA_CAR, ORDINARY_CAMERA_ALPHA_CAR, camera_acc_pedal_profile,
+                                   ordinary_camera_word, is_suburban_camera_torque, SUBURBAN_CAMERA_STEER_MAX, GM_DEFAULT_STEER_MAX,
                                        VOLT_BSM_CAR, VOLT_CC_F1_WORD, BOLT_CC_WORDS, is_bolt_cc_profile, BOLT_PEDAL_REMOVED_WORDS,
                                    is_bolt_pedal_removed_profile, is_bolt_present_no_acc_pedal_profile)
 from opendbc.car.gm.values import (malibu_hybrid_profile, MALIBU_HYBRID_SOURCES,
@@ -671,8 +672,8 @@ class CarInterface(CarInterfaceBase):
       ret.alphaLongitudinalAvailable = layout_supported and source_present and candidate in ORDINARY_CAMERA_ALPHA_CAR and not is_release
       ret.openpilotLongitudinalControl = bool(alpha_long and ret.alphaLongitudinalAvailable)
       ret.pcmCruise = not ret.openpilotLongitudinalControl
-      ret.safetyConfigs[0].safetyParam = ((0xC173 if ret.openpilotLongitudinalControl else 0xC172) if camera_removed else
-                                         (0xC170 if ret.openpilotLongitudinalControl else 0xC171))
+      ret.safetyConfigs[0].safetyParam = ordinary_camera_word(candidate, longitudinal=ret.openpilotLongitudinalControl,
+                                                              removed=camera_removed)
       ret.minSteerSpeed = 10 * CV.KPH_TO_MS
       ret.minEnableSpeed = (0. if candidate == CAR.CHEVROLET_SILVERADO and ret.openpilotLongitudinalControl else
                             -1. if candidate in ALT_ACCS else 5 * CV.KPH_TO_MS)
@@ -929,4 +930,7 @@ class CarInterface(CarInterfaceBase):
                                            0xE800 + 2 * int(pedal) + int(removed) if admitted else 0)]
     if 0x142 in fingerprint[CanBus.POWERTRAIN] or candidate in VOLT_BSM_CAR:
       ret.flags |= GMFlags.HAS_BSM.value
+    if is_suburban_camera_torque(ret) and ret.lateralTuning.which() == 'torque':
+      # Torque is normalized to STEER_MAX; keep the unsaturated response and only add headroom.
+      ret.lateralTuning.torque.latAccelFactor *= SUBURBAN_CAMERA_STEER_MAX / GM_DEFAULT_STEER_MAX
     return ret

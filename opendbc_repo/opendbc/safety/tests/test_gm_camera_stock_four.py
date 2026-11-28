@@ -105,7 +105,7 @@ class TestGmCameraStockFour(unittest.TestCase):
             promoted = car in (CAR.CHEVROLET_SUBURBAN_CAMERA, CAR.CHEVROLET_TRAX)
             longitudinal = car == CAR.CHEVROLET_TRAX and alpha and not release
             if promoted:
-              expected = 0xC170 if longitudinal else 0xC171
+              expected = 0xC170 if longitudinal else (0xC174 if car == CAR.CHEVROLET_SUBURBAN_CAMERA else 0xC171)
             self.assertEqual(cp.safetyConfigs[0].safetyParam, expected)
             self.assertEqual(cp.pcmCruise, not longitudinal)
             self.assertEqual(cp.openpilotLongitudinalControl, longitudinal)
@@ -157,8 +157,9 @@ class TestGmCameraStockFour(unittest.TestCase):
         self.assertFalse(self.safety.safety_tx_hook(self.packet((steer[0], steer[1][:-1], 0))))
         for addr, bus, length in ((0x315, 0, 5), (0x2CB, 0, 8), (0x370, 0, 6), (0x200, 0, 6), (0x409, 0, 7)):
           self.assertFalse(self.safety.safety_tx_hook(self.packet((addr, bytes(length), bus))), hex(addr))
+        # The recorded Suburban camera sends no 0x370; its set speed is PT ECMCruiseControl.
         self.assertAlmostEqual(state.out.cruiseState.speed,
-                               88 / 3.6, places=5)
+                               (64 if car == CAR.CHEVROLET_SUBURBAN_CAMERA else 88) / 3.6, places=5)
         self.assertFalse(state.out.cruiseState.nonAdaptive)
         self.assertFalse(state.out.regenBraking)
 
@@ -208,18 +209,23 @@ class TestGmCameraStockFour(unittest.TestCase):
         self.assertEqual(((steer[1][0] & 7) << 8) | steer[1][1], 0)
         self.assertTrue(self.safety.safety_tx_hook(self.packet(steer)))
 
-  def test_suburban_camera_set_speed_keeps_camera_adaptive_state(self):
+  def test_suburban_camera_set_speed_and_state_come_from_pt(self):
+    # A recorded 2020 Suburban camera never sends 0x370, so a stray one must not own state.
     car = CAR.CHEVROLET_SUBURBAN_CAMERA
     cp = self.params(car)
     packer = CANPacker(DBC[car][Bus.pt])
-    pt, cam = self.frames(packer, car, acc_state=1)
-    state = CarState(cp)
-    parsers = state.get_can_parsers(cp)
-    parsers[Bus.pt].update([(1_000_000_000, pt)])
-    parsers[Bus.cam].update([(1_000_000_000, cam)])
-    state.out = state.update(parsers).as_reader()
-    self.assertAlmostEqual(state.out.cruiseState.speed, 88 / 3.6, places=5)
-    self.assertTrue(state.out.cruiseState.nonAdaptive)
+    for cam_status in (True, False):
+      pt, cam = self.frames(packer, car, acc_state=1)
+      if not cam_status:
+        cam = [m for m in cam if m[0] != 0x370]
+      state = CarState(cp)
+      parsers = state.get_can_parsers(cp)
+      parsers[Bus.pt].update([(1_000_000_000, pt)])
+      parsers[Bus.cam].update([(1_000_000_000, cam)])
+      self.assertTrue(parsers[Bus.cam].can_valid)
+      state.out = state.update(parsers).as_reader()
+      self.assertAlmostEqual(state.out.cruiseState.speed, 64 / 3.6, places=5)
+      self.assertFalse(state.out.cruiseState.nonAdaptive)
 
   def test_host_neutral_on_inactive_brake_and_gas(self):
     for car in CAMERA_STOCK_CAR:
@@ -242,8 +248,10 @@ class TestGmCameraStockFour(unittest.TestCase):
         cp = self.params(car)
         packer = CANPacker(DBC[car][Bus.pt])
         pt, cam = self.frames(packer, car)
-        for missing_bus, missing_addr in ((Bus.cam, 0x180), (Bus.cam, 0x320), (Bus.cam, 0x370),
-                                          (Bus.pt, 0xC9), (Bus.pt, 0x1C4), (Bus.pt, 0xBE)):
+        required = ((Bus.cam, 0x180), (Bus.cam, 0x320), (Bus.cam, 0x370), (Bus.pt, 0xC9), (Bus.pt, 0x1C4), (Bus.pt, 0xBE))
+        if car == CAR.CHEVROLET_SUBURBAN_CAMERA:
+          required = tuple(source for source in required if source != (Bus.cam, 0x370))
+        for missing_bus, missing_addr in required:
           with self.subTest(missing_bus=missing_bus, missing_addr=hex(missing_addr)):
             state = CarState(cp)
             parsers = state.get_can_parsers(cp)
