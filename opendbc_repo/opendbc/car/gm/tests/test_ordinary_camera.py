@@ -22,7 +22,9 @@ def params(identity, *, alpha=False, release=False, camera=True, be=True):
 def feed(ci, packer, now, *, cruise=True, gas=False, brake=False, fcw=0, counter=0, camera=True, speed=None):
   from opendbc.car.gm.tests.test_cc_gateway_stock import pt_frames
   frames = pt_frames(packer, gas=gas, counter=counter, acc_cruise=2 if cruise else 0)
-  frames = [frame for frame in frames if frame[0] != 0xC9]
+  # A healthy PSCM that has armed LKA (the Suburban withholds torque until it reports Active).
+  status = packer.make_can_msg("PSCMStatus", 0, {"LKATorqueDeliveredStatus": 1})
+  frames = [frame for frame in frames if frame[0] not in (0xC9, status[0])] + [status]
   frames.append(packer.make_can_msg("EBCMBrakePedalPosition", 0, {"BrakePedalPosition": 40 if brake else 0}))
   frames.append(packer.make_can_msg('ECMEngineStatus', 0, {'CruiseMainOn': 1, 'BrakePressed': int(brake)}))
   frames += [packer.make_can_msg('ASCMLKASteeringCmd', 2, {'RollingCounter': counter}),

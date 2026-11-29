@@ -32,7 +32,8 @@ from opendbc.car.gm.values import (DBC, CanBus, CarControllerParams, CruiseButto
                                    is_bolt_present_no_acc_pedal_profile, is_bolt_euv_longitudinal,
                                    is_volt_cc_longitudinal, is_volt_cc_profile, is_silverado_cc_stock_profile, is_ordinary_cc_profile,
                                    is_ordinary_cc_stock_profile,
-                                   CC_GATEWAY_STOCK_CAR, uses_camera_stock_controls, CAR, BOLT_CC_WORDS, is_bolt_cc_profile)
+                                   CC_GATEWAY_STOCK_CAR, uses_camera_stock_controls, CAR, BOLT_CC_WORDS, is_bolt_cc_profile,
+                                   is_suburban_camera_torque)
 from opendbc.car.interfaces import CarControllerBase
 
 from opendbc.car.gm.hybrid_cc import (HybridPedalCommand, rearm_ready as hybrid_rearm_ready,
@@ -355,6 +356,7 @@ class CarController(CarControllerBase):
     self.bolt_euv_long = is_bolt_euv_longitudinal(self.CP)
     self.volt_cc_profile = is_volt_cc_profile(self.CP)
     self.ordinary_cc_profile = is_ordinary_cc_profile(self.CP)
+    self.suburban_camera_torque = is_suburban_camera_torque(self.CP)
     self.ordinary_cc_cadence = ButtonCadence(self.CP.carFingerprint == CAR.CADILLAC_XT4_CC)
     self.volt_cc_long = is_volt_cc_longitudinal(self.CP)
     self.bolt_cc_profile = is_bolt_cc_profile(self.CP)
@@ -687,6 +689,11 @@ class CarController(CarControllerBase):
         if _projection is not None:
           _projection.input(new_torque, self.params.STEER_MAX, self.apply_torque_last, CS.out.steeringTorque, self.params, limiter='driver')
         apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.params)
+        # The recorded Suburban PSCM faults (LKATorqueDeliveredStatus 2) when torque arrives
+        # before it reports Active, and its first activation after ignition can stay Inactive
+        # for seconds. Keep requesting, without torque, until it reports Active.
+        if self.suburban_camera_torque and CS.lkas_status == 0:
+          apply_torque = 0
       else:
         apply_torque = 0
 

@@ -38,10 +38,11 @@ def receive():
            for address, size in messages.items()]]
 
 
-def frames(packer, *, cruise_state=0, set_speed=80, counter=0):
+def frames(packer, *, cruise_state=0, set_speed=80, counter=0, lka_status=1):
   from opendbc.car.gm.tests.test_cc_gateway_stock import pt_frames
   out = [frame for frame in pt_frames(packer, counter=counter, acc_cruise=cruise_state) if frame[0] != 0xC9]
-  for name, values in (("ECMCruiseControl", {"CruiseActive": int(cruise_state != 0), "CruiseSetSpeed": set_speed}),):
+  for name, values in (("ECMCruiseControl", {"CruiseActive": int(cruise_state != 0), "CruiseSetSpeed": set_speed}),
+                       ("PSCMStatus", {"LKATorqueDeliveredStatus": lka_status})):
     out = [frame for frame in out if frame[0] != packer.make_can_msg(name, 0, {})[0]]
     out.append(packer.make_can_msg(name, 0, values))
   out += [packer.make_can_msg("EBCMBrakePedalPosition", 0, {"BrakePedalPosition": 0}),
@@ -139,6 +140,47 @@ class TestSuburbanCameraStockAcc(unittest.TestCase):
     self.assertLessEqual(max(steps), 15)
     self.assertTrue(is_ordinary_camera_profile(self.cp))
     self.assertTrue(is_alt_acc_camera_stock(self.cp))
+
+  def test_torque_waits_for_the_pscm_to_report_active(self):
+    # Recorded 2026-11-28: torque sent while PSCMStatus reported Inactive drew
+    # LKATorqueDeliveredStatus 2 on the first activation after ignition.
+    ci = CarInterface(self.cp)
+    cc = structs.CarControl(enabled=True, latActive=True)
+    cc.actuators.torque = 1.0
+    sent = []
+
+    def run(ticks, status):
+      for _ in range(ticks):
+        tick = len(sent)
+        now = 1_000_000_000 + tick * 10_000_000
+        ci.update([(now, frames(self.packer, cruise_state=1, counter=tick % 4, lka_status=status))])
+        ci.CC.frame = tick
+        _, can_sends = ci.apply(cc.as_reader(), now)
+        steer = [msg for msg in can_sends if msg[0] == 0x180]
+        sent.append((ci.CC.apply_torque_last, steer))
+
+    run(60, 0)
+    requests = [msg for _, steer in sent for msg in steer]
+    self.assertTrue(requests)
+    # LKASteeringCmdActive (byte 0, bit 3) stays set so the PSCM can arm; torque stays zero.
+    self.assertTrue(all(msg[1][0] & 0x08 for msg in requests))
+    self.assertTrue(all(torque == 0 for torque, _ in sent))
+    run(120, 1)
+    ramp = [torque for torque, _ in sent[60:]]
+    self.assertEqual(max(ramp), 375)
+    self.assertLessEqual(max(b - a for a, b in zip(ramp, ramp[1:], strict=False)), 15)
+
+  def test_pscm_gate_is_suburban_only(self):
+    yukon = CarInterface.get_params(CAR.GMC_YUKON, layout(), [], False, False, False)
+    ci = CarInterface(yukon)
+    cc = structs.CarControl(enabled=True, latActive=True)
+    cc.actuators.torque = 1.0
+    for tick in range(60):
+      now = 1_000_000_000 + tick * 10_000_000
+      ci.update([(now, frames(self.packer, cruise_state=1, counter=tick % 4, lka_status=0))])
+      ci.CC.frame = tick
+      ci.apply(cc.as_reader(), now)
+    self.assertGreater(ci.CC.apply_torque_last, 0)
 
   def test_valid_without_camera_acc_status_and_reads_pt_set_speed(self):
     ci = CarInterface(self.cp)
